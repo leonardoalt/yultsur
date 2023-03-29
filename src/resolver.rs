@@ -172,6 +172,25 @@ impl<D: Dialect> ASTModifier for Resolver<D> {
         self.active_variables.pop();
         self.active_variables = outer_variables;
     }
+    fn visit_for(&mut self, for_loop: &mut ForLoop) {
+        let last = self.active_variables.last().unwrap().clone();
+
+        self.active_variables.push(last);
+
+        for st in &mut for_loop.pre.statements {
+            if let Statement::VariableDeclaration(var_decl) = st {
+                // TODO not sure about this bit
+                self.exit_variable_declaration_immut(var_decl);
+            }
+        }
+
+        self.visit_block(&mut for_loop.pre);
+        self.visit_expression(&mut for_loop.condition);
+        self.visit_block(&mut for_loop.body);
+        self.visit_block(&mut for_loop.post);
+
+        self.active_variables.pop();
+    }
 }
 
 #[cfg(test)]
@@ -275,5 +294,37 @@ mod tests {
             resolve::<EVMDialect>(&mut block).unwrap_err(),
             "Symbol not found: \"g\"\nIdentifier \"f\" already declared at this point."
         );
+    }
+
+    #[test]
+    fn undeclared_loop_var() {
+        let source = "{ for {} 1 {} { let y := b } }";
+        let mut block = parse_block(source).unwrap();
+        assert_eq!(
+            resolve::<EVMDialect>(&mut block).unwrap_err(),
+            "Symbol not found: \"b\""
+        );
+    }
+
+    #[test]
+    fn declared_loop_var() {
+        let source = "{ for { let b := 2 } 1 {} { let y := b } }";
+        let mut block = parse_block(source).unwrap();
+        assert!(resolve::<EVMDialect>(&mut block).is_ok());
+    }
+
+    #[test]
+    fn declared_outer_var() {
+        let source = "{ let x := 3 for { let b := 2 } 1 {} { let y := x } }";
+        let mut block = parse_block(source).unwrap();
+        assert!(resolve::<EVMDialect>(&mut block).is_ok());
+    }
+
+    #[test]
+    fn declared_outer_function() {
+        let source =
+            "{ function f() -> v { v := 2 } for { let a let b := f() } 1 {} { let y := b } }";
+        let mut block = parse_block(source).unwrap();
+        assert!(resolve::<EVMDialect>(&mut block).is_ok());
     }
 }
